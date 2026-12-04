@@ -156,9 +156,17 @@
           "description": "認証ロール付与と危険ロール解除に必要です。"
         },
         {
-          "id": "kick-ban",
-          "label": "メンバーをキック / BAN",
+          "id": "kick-members",
+          "label": "メンバーをキック",
           "required": true,
+          "discord_permission": "KICK_MEMBERS",
+          "description": "高信頼度の悪性BOTや攻撃への対処に必要です。"
+        },
+        {
+          "id": "ban-members",
+          "label": "メンバーをBAN",
+          "required": true,
+          "discord_permission": "BAN_MEMBERS",
           "description": "高信頼度の悪性BOTや攻撃への対処に必要です。"
         },
         {
@@ -168,10 +176,18 @@
           "description": "スパム・荒らしへの可逆的な制裁に必要です。"
         },
         {
-          "id": "manage-messages-webhooks",
-          "label": "メッセージ / Webhookの管理",
+          "id": "manage-messages",
+          "label": "メッセージの管理",
           "required": true,
-          "description": "危険メッセージ削除とWebhook保護に必要です。"
+          "discord_permission": "MANAGE_MESSAGES",
+          "description": "危険メッセージ削除に必要です。"
+        },
+        {
+          "id": "manage-webhooks",
+          "label": "Webhookの管理",
+          "required": true,
+          "discord_permission": "MANAGE_WEBHOOKS",
+          "description": "Webhook保護に必要です。"
         }
       ],
       "checks": [
