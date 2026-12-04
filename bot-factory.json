@@ -1,5 +1,5 @@
 {
-  "name": "c4sino-admin",
+  "name": "yui-server",
   "runtime": "worker",
   "provider": "cloudflare",
   "working_directory": "apps/worker",
