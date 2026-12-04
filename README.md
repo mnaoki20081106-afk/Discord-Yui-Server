@@ -70,7 +70,7 @@ apps/worker  Cloudflare Worker
 
 Factory の処理内容:
 
-- `npm ci` → `wrangler deploy --name c4sino-admin`（Worker Secret も同時に登録）
+- `npm ci` → `wrangler deploy --name  yui-server`（Worker Secret も同時に登録）
 - `wrangler.jsonc` の `build.command` により管理サイト（apps/web）をビルドして同じWorkerに同梱
 - D1 `c4sino-admin-db` を初回に自動作成し、IDを `wrangler.jsonc` に書き戻してコミット
 - `apps/worker/schema.sql` をD1へ適用
