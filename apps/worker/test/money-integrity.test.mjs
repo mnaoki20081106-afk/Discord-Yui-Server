@@ -45,8 +45,9 @@ async function fixture(options={}){
     senderEmoneyAmount:options.money??(options.amount??50),
     senderPrepaidAmount:options.moneyLight??0
    };
-   data.orderId='order-1';data.transactionAt='2026-10-29T19:48:00+09:00';data.status=options.status??'PENDING';
-   const info={orderId:'order-1',amount:options.amount??50,isSetPasscode:false,isLinkBlocked:options.blocked??false,expiredAt:options.expiredAt??new Date(Date.now()+86400000).toISOString()};
+   data.orderId='order-1';data.status=options.status??'PENDING';
+   // [2026-12] requestAt is read from pendingP2PInfo.createdAt, not message.data.transactionAt.
+   const info={orderId:'order-1',amount:options.amount??50,isSetPasscode:false,isLinkBlocked:options.blocked??false,createdAt:'2026-10-29T19:48:00+09:00',expiredAt:options.expiredAt??new Date(Date.now()+86400000).toISOString()};
    return Response.json({header:{resultCode:'S0000'},payload:{orderStatus:options.status??'PENDING',pendingP2PInfo:info,sender:{externalId:'sender-1'},receiver:{externalId:options.selfPayment?'sender-1':'receiver-1'},message:{messageId:'msg-1',chatRoomId:'room-1',data}}});
   }
   if(req.url.includes('/oauth/token')){
@@ -105,18 +106,36 @@ test('PayPay Web: link lookup and acceptance use the session cookie and observed
  assert.equal(body.senderMessageId,'msg-1');
  assert.equal(body.verificationCode,'AbCdEf123456');
  assert.equal(body.client_uuid,'11111111-2222-3333-4444-555555555555');
+ // [2026-12] minimum app versions come from the link message (fallback 3.45.0 here).
+ assert.equal(body.iosMinimumVersion,'3.45.0');
+ assert.equal(body.androidMinimumVersion,'3.45.0');
  assert.match(body.requestId,/^[0-9a-f-]{36}$/);
  assert.equal(requests.filter(q=>q.url.includes('/oauth/token')).length,0,'payments never log in');
 });
-test('PayPay Web: hold codes stay pending and S0000 without COMPLETED is not a payment',async()=>{
- for(const code of ['42007013','42007016']){
-  const {mf}=await fixture({amount:100,acceptReply:{status:400,body:{header:{resultCode:code}}}});
+test('PayPay Web: hold codes stay pending; a bare S0000 confirms; an errored S0000 does not (reference validate_accept_reply)',async()=>{
+ // Hold codes keep the order pending, including the 2026-12 backendResultCode
+ // carried inside error.displayErrorResponse.
+ for(const reply of [
+  {status:400,body:{header:{resultCode:'42007013'}}},
+  {status:400,body:{header:{resultCode:'S5000'},error:{displayErrorResponse:{backendResultCode:'42007016'}}}}
+ ]){
+  const {mf}=await fixture({amount:100,acceptReply:reply});
   const r=await (await mf.dispatchFetch('https://test.example/paypay-web')).json();
   assert.equal(r.ok,false);assert.equal(r.pending,true);assert.equal(r.status,'TEMPORARY_HOLD');
  }
- const {mf}=await fixture({amount:100,acceptReply:{body:{header:{resultCode:'S0000'},payload:{orderStatus:'PENDING'}}}});
- const r=await (await mf.dispatchFetch('https://test.example/paypay-web')).json();
- assert.equal(r.ok,false);assert.equal(r.pending,true);assert.equal(r.status,'PENDING');
+ // [2026-12] resultCode S0000 with no error is a confirmed receipt even without
+ // payload.orderStatus === COMPLETED (link side reports SUCCESS / COMPLETED).
+ {
+  const {mf}=await fixture({amount:100,acceptReply:{body:{header:{resultCode:'S0000'}}}});
+  const r=await (await mf.dispatchFetch('https://test.example/paypay-web')).json();
+  assert.equal(r.ok,true);assert.equal(r.status,'COMPLETED');
+ }
+ // An S0000 reply that still carries an error is NOT a confirmed receipt.
+ {
+  const {mf}=await fixture({amount:100,acceptReply:{body:{header:{resultCode:'S0000'},error:{code:'E1'}}}});
+  const r=await (await mf.dispatchFetch('https://test.example/paypay-web')).json();
+  assert.equal(r.ok,false);assert.equal(r.pending,true);assert.equal(r.status,'PENDING');
+ }
 });
 
 test('PayPay Web: link must match the order exactly (reference validate_link_info)',async()=>{

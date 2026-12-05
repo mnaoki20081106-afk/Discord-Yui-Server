@@ -3,7 +3,8 @@ import { decrypt, encrypt, randomId } from "./utils";
 
 // ---------------------------------------------------------------------------
 // PayPay Web (www.paypay.ne.jp). Ported from the owner-supplied browser
-// implementation (paypayu.py / paypaython_web_mobile.py, 2026-10-29):
+// implementation (paypayu.py / paypaython_web_mobile.py), kept in step with the
+// reference's 2026-12 current-PayPay behavior (see the [2026-12] notes below):
 //   POST /app/v1/oauth/token                    password / otp login (+ hourly renewal)
 //   GET  /app/v2/p2p-api/getP2PLinkInfo         verificationCode + client_uuid, `token` cookie
 //   POST /app/v2/p2p-api/acceptP2PSendMoneyLink `token` cookie
@@ -177,14 +178,17 @@ async function payPayOAuth(payload:Record<string,unknown>):Promise<PayPayOAuthRe
   if(typeof data?.otp_reference_id==="string"&&data.otp_reference_id&&typeof data?.otp_prefix==="string"&&/^[A-Za-z]{2,8}$/.test(data.otp_prefix)){
     return {kind:"otp",otpReferenceId:data.otp_reference_id,otpPrefix:data.otp_prefix};
   }
-  const message=data?.result_info?.result_msg;
+  const info=data?.result_info&&typeof data.result_info==="object"?data.result_info:null;
+  const message=info?.result_msg;
+  const codeId=info?.result_code_id;
   const responseType=typeof data?.response_type==="string"&&/^[A-Za-z0-9_.-]{1,50}$/.test(data.response_type)?data.response_type:null;
   return {
     kind:"rejected",
     status:response.status,
     code:providerCode(data),
     responseType,
-    hint:message==="Bad credentials"?"bad_credentials"
+    // [2026-12] 現行PayPayはパスワード違いを日本語メッセージ + result_code_id 01102004 で返す
+    hint:(message==="Bad credentials"||codeId==="01102004")?"bad_credentials"
       :typeof message==="string"&&message.startsWith("Validate OTP call to notification service")?"otp_validation_failed"
       :null
   };
@@ -194,7 +198,8 @@ async function payPayOAuth(payload:Record<string,unknown>):Promise<PayPayOAuthRe
 export function payPayLoginStart(phone:string,password:string,uuid:string){
   return payPayOAuth({
     scope:"SIGN_IN",client_uuid:uuid,grant_type:"password",
-    username:phone,password,add_otp_prefix:true,language:"ja"
+    // [2026-12] 現行Web版は language に 'ja-JP' を送る
+    username:phone,password,add_otp_prefix:true,language:"ja-JP"
   });
 }
 
@@ -203,7 +208,8 @@ export function payPayLoginOtp(input:{uuid:string;otp:string;otpReferenceId:stri
   return payPayOAuth({
     scope:"SIGN_IN",grant_type:"otp",client_uuid:input.uuid,
     otp:input.otp,otp_prefix:String(input.otpPrefix),
-    otp_reference_id:input.otpReferenceId,username_type:"MOBILE",language:"ja"
+    // [2026-12] 現行Web版は language に 'ja-JP' を送る
+    otp_reference_id:input.otpReferenceId,username_type:"MOBILE",language:"ja-JP"
   });
 }
 
@@ -219,13 +225,15 @@ function holdCode(body:any):string|null{
   const found:string[]=[];
   const collect=(obj:any)=>{
     if(!obj||typeof obj!=="object") return;
-    for(const field of ["resultCode","result_code","errorCode","error_code","code"]){
+    // [2026-12] 現行PayPayはエラーコードを backendResultCode で返す
+    for(const field of ["resultCode","result_code","errorCode","error_code","code","backendResultCode"]){
       const value=obj[field];
       if(typeof value==="string"||typeof value==="number") found.push(String(value));
     }
   };
   collect(body);
   for(const key of ["header","error","result_info","resultInfo"]) collect(body[key]);
+  if(body.error&&typeof body.error==="object") collect(body.error.displayErrorResponse);
   if(Array.isArray(body.errors)) body.errors.slice(0,10).forEach(collect);
   return found.find(code=>PAYPAY_HOLD_CODES.has(code))??null;
 }
@@ -320,7 +328,7 @@ function parseIso(value:unknown):number|null{
 }
 
 export type PayPayLinkCheck=
-  |{ok:true;orderId:string;messageId:string;chatId:string;requestAt:string;amount:number}
+  |{ok:true;orderId:string;messageId:string;chatId:string;requestAt:string;amount:number;iosMin:string;androidMin:string}
   |{ok:false;reason:string;message:string};
 
 /**
@@ -348,11 +356,16 @@ export function validatePayPayLinkInfo(body:any,amount:number):PayPayLinkCheck{
   const orderId=info.orderId;
   if(typeof orderId!=="string"||!orderId||data.orderId!==orderId) return fail("ORDER_MISMATCH","リンクの注文情報が一致しません。");
   if(data.amount!==amount||data.status!=="PENDING") return fail("MESSAGE_MISMATCH","リンクの金額・状態が一致しません。");
-  const messageId=message.messageId,chatId=message.chatRoomId,requestAt=data.transactionAt;
+  const messageId=message.messageId,chatId=message.chatRoomId;
+  // [2026-12] 現行Web版は requestAt に pendingP2PInfo.createdAt を使い、transactionAt は使わない
+  const requestAt=info.createdAt;
   if(![messageId,chatId,requestAt].every(value=>typeof value==="string"&&value)||parseIso(requestAt)===null){
     return fail("MESSAGE_INCOMPLETE","リンクの受取パラメータが不足しています。");
   }
-  return {ok:true,orderId,messageId,chatId,requestAt,amount};
+  // [2026-12] 現行Web版はアプリ最低バージョンをリンク情報の message から送る
+  const iosMin=typeof message.iosMinimumVersion==="string"&&message.iosMinimumVersion?message.iosMinimumVersion:"3.45.0";
+  const androidMin=typeof message.androidMinimumVersion==="string"&&message.androidMinimumVersion?message.androidMinimumVersion:"3.45.0";
+  return {ok:true,orderId,messageId,chatId,requestAt,amount,iosMin,androidMin};
 }
 
 export type PayPayWalletSplit={
@@ -375,12 +388,16 @@ export function payPayWalletSplit(info:any):PayPayWalletSplit{
   };
 }
 
+// Reference validate_accept_reply (2026-12): a confirmed receipt is HTTP 200
+// with header.resultCode S0000 and no error. payload.orderStatus is NOT checked
+// because the link side reports SUCCESS / COMPLETED inconsistently; requiring
+// COMPLETED would drop confirmed receipts and leave paid buyers undelivered.
 function acceptConfirmed(status:number,body:any){
   return status===200&&
-    body?.header?.resultCode==="S0000"&&
-    body?.payload!==null&&typeof body?.payload==="object"&&
-    body.payload.orderStatus==="COMPLETED"&&
-    (body?.error===undefined||body?.error===null);
+    body!==null&&typeof body==="object"&&
+    body.header!==null&&typeof body.header==="object"&&
+    body.header.resultCode==="S0000"&&
+    !body.error;
 }
 
 export type PayPayAcceptResult={ok:boolean;pending:boolean;amount:number;status:string;message?:string};
@@ -437,8 +454,8 @@ export async function acceptPayPayLink(
       senderMessageId:verified.messageId,
       verificationCode:code,
       client_uuid:account.uuid,
-      iosMinimumVersion:"3.45.0",
-      androidMinimumVersion:"3.45.0"
+      iosMinimumVersion:verified.iosMin,
+      androidMinimumVersion:verified.androidMin
     };
 
     const received=await client.request("POST",PAYPAY_LINK_ACCEPT_ENDPOINT,payPayLinkReferer(code),receivePayload);
