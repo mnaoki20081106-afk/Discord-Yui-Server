@@ -12,7 +12,7 @@
     }
   ],
   "setup": {
-    "title": "C4sino Admin",
+    "title": "Yui Server",
     "description": "Discordサーバー管理（自販機・チャンネルエディタ・ロール権限・認証・チケット・バックアップ）とSecurityを1つのBOT・1つのWorkerとして起動します。管理サイトも同じWorkerから配信されます。Discordから取得する値には取得手順を表示し、内部暗号鍵などのランダム値はFactoryが生成・暗号化保存・再利用します。初回デプロイ後は、発行されたWorker URLをDiscord Developer Portalにも設定してください。",
     "fields": [
       {
@@ -23,7 +23,7 @@
         "source": {
           "title": "BOT Tokenの取得方法",
           "steps": [
-            "Discord Developer PortalでC4sino Admin用Applicationを開く",
+            "Discord Developer PortalでYui Server用Applicationを開く",
             "左メニューのBotを開く",
             "Token欄でReset TokenまたはCopyを押して値をコピーする"
           ],
@@ -40,7 +40,7 @@
         "source": {
           "title": "Application IDの取得方法",
           "steps": [
-            "Discord Developer PortalでC4sino Admin用Applicationを開く",
+            "Discord Developer PortalでYui Server用Applicationを開く",
             "General Informationを開く",
             "Application IDのCopyを押す"
           ],
@@ -56,7 +56,7 @@
         "source": {
           "title": "Public Keyの取得方法",
           "steps": [
-            "Discord Developer PortalでC4sino Admin用Applicationを開く",
+            "Discord Developer PortalでYui Server用Applicationを開く",
             "General Informationを開く",
             "Public Keyをコピーする"
           ],
@@ -72,7 +72,7 @@
         "source": {
           "title": "Client Secretの取得方法",
           "steps": [
-            "Discord Developer PortalでC4sino Admin用Applicationを開く",
+            "Discord Developer PortalでYui Server用Applicationを開く",
             "OAuth2を開く",
             "Client Secretをコピーする。表示できない場合はReset Secretを使う"
           ],
@@ -113,7 +113,7 @@
         "type": "url",
         "required": false,
         "pattern": "^https://[^\\s/]+/auth/discord/callback$",
-        "placeholder": "https://c4sino-admin.<subdomain>.workers.dev/auth/discord/callback",
+        "placeholder": "https://yui-server.<subdomain>.workers.dev/auth/discord/callback",
         "help": "通常は空欄で構いません。設定すると、認証パネルとOAuthのトークン交換が常にこのURLを使います（プレビューURLや別ドメインから開いても同じURL）。Discord Developer Portal > OAuth2 > Redirects に完全一致で登録したURLを入力してください。"
       }
     ],
@@ -193,14 +193,14 @@
       "checks": [
         {
           "id": "role-order-human-admin",
-          "label": "人間の管理者ロールをC4sino Adminより上に配置",
+          "label": "人間の管理者ロールをYui Serverより上に配置",
           "required": true,
           "description": "人間の管理者を自動制裁対象にせず、管理者が常にBOTを管理できる階層にします。",
           "path": "Discord > サーバー設定 > ロール"
         },
         {
           "id": "role-order-bot",
-          "label": "C4sino Adminを操作対象ロールより上に配置",
+          "label": "Yui Serverを操作対象ロールより上に配置",
           "required": true,
           "description": "認証ロール付与・危険ロール解除などを行えるようDiscordのロール階層制限を満たします。",
           "path": "Discord > サーバー設定 > ロール"

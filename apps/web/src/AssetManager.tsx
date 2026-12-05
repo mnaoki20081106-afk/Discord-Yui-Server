@@ -240,7 +240,7 @@ export default function AssetManager({
             <div className="xc-discord-preview">
               <div className="xc-discord-author">
                 <span className="xc-discord-avatar">Bot</span>
-                <strong>C4sino Admin</strong>
+                <strong>Yui Server</strong>
                 <span className="xc-app-tag">アプリ</span>
               </div>
               <div className="xc-discord-embed" style={{borderLeftColor:/^#[0-9a-f]{6}$/i.test(draft.color)?draft.color:"#3867d6"}}>

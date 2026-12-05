@@ -1,4 +1,4 @@
-# Discord-C4sino-admin
+# Discord-Yui-Server
 
 Discordサーバー管理BOTと、そのWeb管理サイトです。
 Xaccount-Botのサーバー管理機能をそのまま移植しています（他Bot連携は除外）。
@@ -59,7 +59,7 @@ apps/worker  Cloudflare Worker
 トークン・鍵の管理とデプロイは **Discord-Bot-Factory** で行います。
 このリポジトリ自身にはデプロイ用ワークフローを置いていません（二重デプロイ防止）。
 
-1. Factory管理サイトのリポジトリ一覧から `Discord-C4sino-admin` を選ぶ
+1. Factory管理サイトのリポジトリ一覧から `Discord-Yui-Server` を選ぶ
    （`bot-factory.json` を自動で読み込みます）
 2. Cloudflareアカウントを選び、表示された項目を入力する
    - `DISCORD_BOT_TOKEN` / `DISCORD_APPLICATION_ID` / `DISCORD_PUBLIC_KEY` / `DISCORD_CLIENT_SECRET`

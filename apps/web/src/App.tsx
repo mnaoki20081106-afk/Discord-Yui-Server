@@ -711,7 +711,7 @@ export default function App() {
           </button>
           <span className="xc-brand-mark"><Icon name="machine" size={22} /></span>
           <div>
-            <strong>C4sino <em>Admin</em></strong>
+            <strong>Yui <em>Server</em></strong>
             <small title={status?.discordError ?? undefined}>
               <i className={`xc-dot ${status?.discordReady ? "on" : ""}`} />
               BOT {status?.discordReady ? "ONLINE" : "OFFLINE"}
