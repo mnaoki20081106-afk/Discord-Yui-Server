@@ -87,13 +87,27 @@ sensitive values encrypted with AES-GCM using the Worker secret
 
 Do not expose that Worker secret in client-side code.
 
+## Source of truth
+
+`apps/worker/src/vending-payments.ts` is the **canonical** PayPay/Kyash
+implementation. It is what runs in production. The bot runs on Cloudflare
+Workers (JS/WASM only — the Discord Gateway Durable Object and the React
+dashboard cannot run as Python there), so the whole project is TypeScript and
+stays TypeScript; there is no second runtime implementation to keep in sync.
+
+The separate `Paypay-WebAPI` Python repository (`paypayu.py` /
+`paypaython_web_mobile.py`) is a **reference only**. It documents the
+owner-observed PayPay Web behavior and is not a runtime dependency of this bot.
+When PayPay changes and the reference is updated, port the change here and pin
+it with a test (see "Reference conformance" below) — do not let the two drift.
+
 ## PayPay compatibility note
 
-The supplied implementation uses PayPay application/private endpoints for
-login and P2P link handling, not the PayPay Open Payment API. These endpoints
-are not a stable public contract and may change. The port keeps payment logic
-isolated in `apps/worker/src/vending-payments.ts` so it can be replaced
-without rewriting the stock/order system.
+The implementation uses PayPay application/private endpoints for login and P2P
+link handling, not the PayPay Open Payment API. These endpoints are not a
+stable public contract and may change. The payment logic is isolated in
+`apps/worker/src/vending-payments.ts` so it can be updated without rewriting the
+stock/order system.
 
 The supplied implementation also has an optional arbitrary HTTP proxy setting.
 Cloudflare Workers does not expose the same `aiohttp proxy=` behavior, so
@@ -104,6 +118,35 @@ that one feature is intentionally not faked in the Worker port.
 The supplied bot references the external Kyasher implementation. The Worker
 port reproduces the relevant login/OTP/link-check/link-receive HTTP flow in an
 adapter rather than bundling that Python package.
+
+## Reference conformance (2026-12)
+
+These are the current-PayPay behaviors the adapter must keep. Each is pinned by
+`apps/worker/test/money-integrity.test.mjs`; changing one without updating that
+test fails CI. If PayPay changes again, update both the adapter and this list.
+
+- Login and hourly refresh send `language: "ja-JP"` (not `"ja"`).
+- A wrong password is recognized from the Japanese message **or**
+  `result_info.result_code_id === "01102004"`, not only the English
+  `"Bad credentials"` string.
+- Hold codes (`42007013`–`42007016`) are read from `backendResultCode` and from
+  `error.displayErrorResponse`, in addition to the older code fields.
+- An accept is confirmed on HTTP 200 + `header.resultCode === "S0000"` + no
+  `error`. `payload.orderStatus` is **not** checked — the link side reports
+  `SUCCESS`/`COMPLETED` inconsistently, so requiring `COMPLETED` dropped real
+  receipts and left paid buyers undelivered.
+- The accept POST `requestAt` is `pendingP2PInfo.createdAt`, not
+  `message.data.transactionAt`.
+- The accept POST sends the link's own `iosMinimumVersion` /
+  `androidMinimumVersion` (fallback `3.45.0`).
+- Payments use only the saved session and never log in, so a purchase can never
+  trigger an SMS OTP; the saved `client_uuid` is reused per phone number.
+
+The drift guard: `npm test` in `apps/worker` builds the Worker and runs the
+money-integrity suite, which exercises the full link-lookup → validate → accept
+path against a fake PayPay server. `AUDIT_BASELINE=1` runs the same suite
+against the committed `HEAD` sources, so a money-path regression is visible as a
+behavior change, not just a line diff.
 
 ## Main files
 

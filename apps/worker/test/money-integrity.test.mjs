@@ -178,6 +178,8 @@ test('PayPay Web: session is renewed hourly with the saved UUID and never asks O
  assert.equal(login.length,1);
  assert.equal(JSON.parse(login[0].body).grant_type,'password');
  assert.equal(JSON.parse(login[0].body).client_uuid,'test','the saved client_uuid is reused');
+ // [2026-12] reference conformance: current PayPay Web login/refresh sends language ja-JP.
+ assert.equal(JSON.parse(login[0].body).language,'ja-JP');
  // Immediately afterwards nothing is due.
  await mf.dispatchFetch('https://test.example/refresh');
  assert.equal(requests.filter(q=>q.url.includes('/oauth/token')).length,1);
