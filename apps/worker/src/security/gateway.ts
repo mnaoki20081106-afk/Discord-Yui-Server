@@ -18,6 +18,9 @@ type StoredGatewayState = GatewayStatus & {
   heartbeatInterval: number | null;
   lastHeartbeatSent: number | null;
   guildIds: string[];
+  // Timestamps of recent IDENTIFYs. Discord resets the bot token when a bot
+  // identifies ~1000 times in 24h, so we cap this ourselves.
+  identifyTimes?: number[];
 };
 
 type GatewayPayload = {
@@ -79,6 +82,19 @@ const GATEWAY_INTENTS =
   GUILD_MESSAGES |
   MESSAGE_CONTENT;
 const RECONNECT_CLOSE_CODE = 3001;
+// Discord resets the token at ~1000 identifies / 24h. Stay far below it.
+const IDENTIFY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const IDENTIFY_BUDGET = 100;
+const IDENTIFY_COOLDOWN_MS = 30 * 60 * 1000;
+// Auth/intent failures cannot fix themselves; do not hammer Discord.
+const AUTH_FAILURE_DELAY_MS = 15 * 60 * 1000;
+const MAX_RECONNECT_DELAY_MS = 5 * 60 * 1000;
+
+class GatewayHttpError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 function emptyState(): StoredGatewayState {
   return {
@@ -95,7 +111,8 @@ function emptyState(): StoredGatewayState {
     lastCloseCode: null,
     lastCloseReason: null,
     lastMemberReconcileAt: null,
-    guildIds: []
+    guildIds: [],
+    identifyTimes: []
   };
 }
 
@@ -156,6 +173,9 @@ export async function gatewayStatus(env: Env): Promise<GatewayStatus> {
 export class DiscordSecurityGateway {
   private socket: WebSocket | null = null;
   private plannedClose = false;
+  // Single-flight guard: concurrent /start calls must never open parallel
+  // sockets (each one would IDENTIFY separately).
+  private connecting: Promise<void> | null = null;
   // Protocol/control frames must never wait behind Discord REST moderation
   // calls. queue handles WebSocket state/heartbeats. Security work is ordered
   // only within a guild+lane, so a message flood cannot block audit protection
@@ -191,7 +211,13 @@ export class DiscordSecurityGateway {
       return new Response("Method Not Allowed", { status: 405 });
     }
     if (path === "/start") {
-      if (!this.socket) await this.connect();
+      // /start is called on every Worker request. While a reconnect/backoff
+      // alarm is pending, the alarm owns reconnecting; connecting here would
+      // bypass the backoff and IDENTIFY on every request.
+      if (!this.socket && !this.connecting) {
+        const pending = await this.state.storage.getAlarm();
+        if (pending === null) await this.connect();
+      }
       return Response.json({ ok: true });
     }
     if (path === "/stop") {
@@ -264,7 +290,8 @@ export class DiscordSecurityGateway {
       headers: { Authorization: `Bot ${this.env.DISCORD_BOT_TOKEN}` }
     });
     if (!response.ok) {
-      throw new Error(
+      throw new GatewayHttpError(
+        response.status,
         "Discord gateway URL failed: " + response.status + " " + await response.text()
       );
     }
@@ -273,7 +300,17 @@ export class DiscordSecurityGateway {
     return data.url;
   }
 
-  private async connect(): Promise<void> {
+  private connect(): Promise<void> {
+    if (this.socket) return Promise.resolve();
+    if (!this.connecting) {
+      this.connecting = this.openSocket().finally(() => {
+        this.connecting = null;
+      });
+    }
+    return this.connecting;
+  }
+
+  private async openSocket(): Promise<void> {
     if (this.socket) return;
     const stored = await this.loadState();
     const resumable =
@@ -286,7 +323,11 @@ export class DiscordSecurityGateway {
       baseUrl = resumable ? stored.resumeUrl! : await this.gatewayUrl();
     } catch (error) {
       console.error("security gateway URL resolution failed", error);
-      await this.scheduleReconnect(false);
+      const status = error instanceof GatewayHttpError ? error.status : 0;
+      await this.scheduleReconnect(
+        false,
+        status === 401 || status === 403 ? AUTH_FAILURE_DELAY_MS : undefined
+      );
       return;
     }
 
@@ -328,7 +369,7 @@ export class DiscordSecurityGateway {
       }
       void this.scheduleReconnect(
         clearSessionOnClose(event.code),
-        fatalClose(event.code) ? 60_000 : undefined,
+        fatalClose(event.code) ? AUTH_FAILURE_DELAY_MS : undefined,
         event.code,
         event.reason || "websocket closed"
       );
@@ -361,7 +402,11 @@ export class DiscordSecurityGateway {
       }
       this.socket = null;
     }
-    await this.state.storage.put(STATE_KEY, emptyState());
+    const kept = await this.loadState();
+    await this.state.storage.put(STATE_KEY, {
+      ...emptyState(),
+      identifyTimes: kept.identifyTimes ?? []
+    });
   }
 
   private async scheduleReconnect(
@@ -396,7 +441,7 @@ export class DiscordSecurityGateway {
     }
     const delay =
       forcedDelay ??
-      Math.min(60_000, 1000 * 2 ** Math.min(stored.reconnectAttempts, 5));
+      Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** Math.min(stored.reconnectAttempts, 8));
     await this.state.storage.setAlarm(Date.now() + delay);
   }
 
@@ -424,7 +469,7 @@ export class DiscordSecurityGateway {
         stored.lastHeartbeatAck = Date.now();
         stored.lastHeartbeatSent = null;
         await this.saveState(stored);
-        await this.identifyOrResume(stored);
+        if (!(await this.identifyOrResume(stored))) return;
         await this.state.storage.setAlarm(
           Date.now() + Math.max(1000, Math.floor(hello.heartbeat_interval * Math.random()))
         );
@@ -451,8 +496,9 @@ export class DiscordSecurityGateway {
     }
   }
 
-  private async identifyOrResume(stored: StoredGatewayState): Promise<void> {
-    if (!this.socket) return;
+  /** Returns false when no frame was sent and a reconnect was scheduled. */
+  private async identifyOrResume(stored: StoredGatewayState): Promise<boolean> {
+    if (!this.socket) return false;
     if (stored.sessionId && stored.sequence !== null && stored.resumeUrl) {
       this.socket.send(JSON.stringify({
         op: 6,
@@ -462,8 +508,25 @@ export class DiscordSecurityGateway {
           seq: stored.sequence
         }
       }));
-      return;
+      return true;
     }
+    const now = Date.now();
+    const recent = (stored.identifyTimes ?? []).filter(
+      t => now - t < IDENTIFY_WINDOW_MS
+    );
+    if (recent.length >= IDENTIFY_BUDGET) {
+      console.error(
+        "security gateway identify budget exhausted; pausing",
+        recent.length
+      );
+      stored.identifyTimes = recent;
+      await this.saveState(stored);
+      await this.scheduleReconnect(false, IDENTIFY_COOLDOWN_MS);
+      return false;
+    }
+    recent.push(now);
+    stored.identifyTimes = recent;
+    await this.saveState(stored);
     this.socket.send(JSON.stringify({
       op: 2,
       d: {
@@ -476,6 +539,7 @@ export class DiscordSecurityGateway {
         }
       }
     }));
+    return true;
   }
 
   private sendHeartbeat(stored: StoredGatewayState): void {
